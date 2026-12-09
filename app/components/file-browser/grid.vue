@@ -38,9 +38,11 @@
 				<div class="type-image">
 					<div class="image-container">
 						<img v-if="item.is_image" :src="item.path" />
+						<video v-else-if="isVideoFile(item)" :src="item.path" muted preload="metadata"></video>
+						<v-icon v-else icon="mdi-file-outline" size="64" class="file-icon"></v-icon>
 					</div>
 					<div class="name">{{ item.name }}</div>
-					<div class="info">{{ item.extension }} - {{ item.width }}x{{ item.height }}</div>
+					<div class="info">{{ fileInfo(item) }}</div>
 					<div class="actions">
 						<v-menu>
 							<template v-slot:activator="{ props }">
@@ -100,7 +102,9 @@
 					<v-container fluid>
 						<v-row>
 							<v-col cols="12" md="8" class="pa-2">
-								<img :src="current_selected.path" style="max-width: 100%;" />
+								<video v-if="isVideoFile(current_selected)" :src="current_selected.path" controls
+									preload="metadata" style="max-width: 100%;"></video>
+								<img v-else :src="current_selected.path" style="max-width: 100%;" />
 							</v-col>
 							<v-spacer></v-spacer>
 							<v-col cols="12" md="4" class="pa-2">
@@ -215,10 +219,13 @@
 					<form>
 						<div class="field images">
 							<div class="control">
-								<input id="file-images" name="files[]" accept="image/*" multiple type="file"
-									title="Đăng tải hình ảnh" @change="onUploadFilesChange">
+								<input id="file-images" name="files[]" :accept="upload_accept" multiple type="file"
+									title="Đăng tải hình ảnh hoặc video" @change="onUploadFilesChange">
 								<label for="file-images" class="custom-file-upload">
-									<div class="hint">Gửi hình chụp thực tế (tối đa 5 hình)</div>
+									<div class="hint">
+										Tối đa {{ MAX_UPLOAD_FILES }} file mỗi lần.
+										Video MP4/WEBM tối đa {{ MAX_VIDEO_SIZE_MB }} MB.
+									</div>
 								</label>
 							</div>
 						</div>
@@ -228,10 +235,12 @@
 									<v-btn class="btn-remove" icon="mdi-close" size="small" density="compact"
 										@click.stop="removeUploadImage(image)">
 									</v-btn>
-									<img :src="image.src" />
+									<video v-if="image.is_video" :src="image.src" muted preload="metadata"></video>
+									<img v-else :src="image.src" />
 									<div class="name">{{ image.full_name }}</div>
 									<div class="size">
-										{{ image.width }}x{{ image.height }} , {{ image.size_formatted }}
+										<template v-if="!image.is_video">{{ image.width }}x{{ image.height }} , </template>
+										{{ image.size_formatted }}
 									</div>
 								</li>
 							</ol>
@@ -276,6 +285,19 @@ const dialog_delete_file = ref(false);
 const dialog_delete_folder = ref(false);
 const dialog_upload = ref(false);
 const form_messages = ref([]);
+
+// Videos are accepted by the admin gallery only (API: AdminVideoUploadService)
+const MAX_UPLOAD_FILES = 5;
+const MAX_VIDEO_SIZE_MB = 350;
+const VIDEO_EXTENSIONS = ["mp4", "webm"];
+const DEFAULT_UPLOAD_ACCEPT = "image/*,application/pdf,video/mp4,video/webm";
+
+// Media Gallery page: images, PDF and videos. Opened from a media file field: the field's types
+// (e.g. video/mp4,video/webm), images only when the field does not set them (as before).
+const upload_accept = computed(() => {
+	if (field_media_file?.accept_types) return field_media_file.accept_types;
+	return field_media_file?.add_api_path ? "image/*" : DEFAULT_UPLOAD_ACCEPT;
+});
 
 const new_folder_name = ref("");
 const upload_preview_images = ref([]);
@@ -452,19 +474,54 @@ async function requestDeleteFolder() {
 	}
 }
 
+function isVideoFile(item) {
+	if (!item) return false;
+	return String(item.mine_type || "").startsWith("video/")
+		|| VIDEO_EXTENSIONS.includes(String(item.extension || "").toLowerCase());
+}
+
+function formatSize(bytes) {
+	if (!bytes) return "";
+	return bytes >= 1024 * 1024
+		? (bytes / 1024 / 1024).toFixed(1) + " MB"
+		: (bytes / 1024).toFixed(1) + " KB";
+}
+
+function fileInfo(item) {
+	if (item.is_image) {
+		return `${item.extension} - ${item.width}x${item.height}`;
+	}
+	return [item.extension, formatSize(item.size)].filter(Boolean).join(" - ");
+}
+
 function onUploadFilesChange(event) {
 	const files = event.target.files;
 	if (!files) return;
 
-	if (upload_preview_images.value.length + files.length > 5) {
-		alert("Chỉ được chọn tối đa 5 hình!");
+	if (upload_preview_images.value.length + files.length > MAX_UPLOAD_FILES) {
+		alert(`Chỉ được chọn tối đa ${MAX_UPLOAD_FILES} file!`);
 		return;
 	}
 
-	upload_files.value = files;
-
 	for (let i = 0; i < files.length; i++) {
 		const file = files[i];
+
+		if (file.type.startsWith("video/")) {
+			if (file.size > MAX_VIDEO_SIZE_MB * 1024 * 1024) {
+				alert(`Video "${file.name}" vượt quá ${MAX_VIDEO_SIZE_MB} MB.`);
+				continue;
+			}
+
+			upload_preview_images.value.push({
+				src: URL.createObjectURL(file),
+				file: file,
+				full_name: file.name,
+				is_video: true,
+				size_formatted: formatSize(file.size)
+			});
+			continue;
+		}
+
 		const reader = new FileReader();
 		reader.onload = (e) => {
 			const img = new window.Image();
@@ -475,7 +532,18 @@ function onUploadFilesChange(event) {
 					full_name: file.name,
 					width: img.width,
 					height: img.height,
-					size_formatted: (file.size / 1024).toFixed(1) + " KB"
+					size_formatted: formatSize(file.size)
+				});
+			};
+			img.onerror = () => {
+				// Not an image the browser can show (e.g. PDF): upload it without preview
+				upload_preview_images.value.push({
+					src: "",
+					file: file,
+					full_name: file.name,
+					width: "-",
+					height: "-",
+					size_formatted: formatSize(file.size)
 				});
 			};
 			img.src = e.target.result;
@@ -483,26 +551,63 @@ function onUploadFilesChange(event) {
 
 		reader.readAsDataURL(file);
 	}
+
+	// Same file can be chosen again after removing it
+	event.target.value = "";
+}
+
+function clearUploadPreviews() {
+	upload_preview_images.value.forEach(preview => {
+		if (preview.is_video) URL.revokeObjectURL(preview.src);
+	});
+	upload_preview_images.value = [];
 }
 
 function removeUploadImage(image) {
 	const index = upload_preview_images.value.indexOf(image);
 	if (index >= 0) {
+		if (image.is_video) URL.revokeObjectURL(image.src);
 		upload_preview_images.value.splice(index, 1);
 	}
 }
 
 async function requestUploadFiles() {
+	// Upload what is still in the preview list (removed files are left out)
+	const files = upload_preview_images.value.map(preview => preview.file);
+	if (!files.length) {
+		return;
+	}
+
 	dialog_upload.value = false;
 	is_loading.value = true;
-	const result_data = await $media_manager.uploadFiles(
-		upload_files.value,
-		current_folder_node.value.data.relative_path
-	);
-	is_loading.value = false;
-	form_messages.value = result_data.messages;
 
-	if (result_data.result) {
+	// One request per file: the server limit (post_max_size) then only has to fit one video
+	let result_data = null;
+	let uploaded_count = 0;
+	for (const file of files) {
+		result_data = await $media_manager.uploadFiles(
+			[file],
+			current_folder_node.value.data.relative_path
+		);
+		if (!result_data?.result) {
+			break;
+		}
+		uploaded_count++;
+	}
+
+	is_loading.value = false;
+	form_messages.value = result_data?.messages?.length
+		? result_data.messages
+		: (result_data?.result ? [] : [{ type: "error", msg: "Upload failed (the file may be larger than the server limit)" }]);
+
+	if (uploaded_count === files.length) {
+		clearUploadPreviews();
+	} else {
+		// Keep the files that were not uploaded, to retry after fixing the error
+		upload_preview_images.value.splice(0, uploaded_count);
+	}
+
+	if (uploaded_count > 0) {
 		loadCurrentFolder();
 	}
 }
@@ -580,8 +685,13 @@ async function requestUploadFiles() {
 					margin-bottom: 4px;
 					overflow: hidden;
 
-					img {
+					img,
+					video {
 						width: 100%;
+					}
+
+					.file-icon {
+						justify-self: center;
 					}
 				}
 
@@ -624,7 +734,8 @@ async function requestUploadFiles() {
 			width: 200px;
 			position: relative;
 
-			img {
+			img,
+			video {
 				width: 100%;
 			}
 

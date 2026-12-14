@@ -17,7 +17,12 @@ export const useApiFetch = async (url, opts) => {
 					}]
 				}
 			}
-	
+
+			// API errors with the usual body (e.g. 403 permission_denied): return it so callers can show messages
+			if (error.data && typeof error.data === "object" && "result" in error.data) {
+				return error.data;
+			}
+
 			console.log("Fetch Catch Error:");
 			console.log(error);
 		});

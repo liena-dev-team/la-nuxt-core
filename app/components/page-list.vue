@@ -678,6 +678,8 @@ async function exportFile() {
 		const response_data = await useApiFetch(
 			controller_url.value + EXPORT_URL, {
 			method: HTTP_METHOD.POST,
+			// The API exports only the columns this role may see on this list page
+			query: { page_class: page_class },
 			body: filter_request.value.toArray()
 		});
 		form_messages.value = response_data.messages;

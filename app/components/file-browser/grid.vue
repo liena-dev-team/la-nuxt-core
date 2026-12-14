@@ -3,7 +3,7 @@
 		<!-- Toolbar -->
 		<div class="toolbar">
 			<v-toolbar density="compact">
-				<div class="actions">
+				<div class="actions" v-if="permissions.insertable">
 					<v-btn prepend-icon="mdi-folder" size="small" variant="elevated" @click="openDialogNewFolder">
 						<span>New Folder</span>
 					</v-btn>
@@ -12,7 +12,7 @@
 					</v-btn>
 				</div>
 				<v-spacer></v-spacer>
-				<div class="actions">
+				<div class="actions" v-if="permissions.delete_folder">
 					<v-btn color="error" prepend-icon="mdi-delete" size="small" variant="elevated"
 						@click="openDialogDeleteFolder">
 						<span>Delete Folder</span>
@@ -51,10 +51,10 @@
 								<v-list-item value="view">
 									<v-list-item-title>View</v-list-item-title>
 								</v-list-item>
-								<v-list-item value="edit">
+								<v-list-item v-if="permissions.editable" value="edit">
 									<v-list-item-title>Edit</v-list-item-title>
 								</v-list-item>
-								<v-list-item value="delete">
+								<v-list-item v-if="permissions.deletable" value="delete">
 									<v-list-item-title>Delete</v-list-item-title>
 								</v-list-item>
 							</v-list>
@@ -92,8 +92,8 @@
 					<v-toolbar-title>Details</v-toolbar-title>
 					<v-toolbar-items>
 						<v-btn text="Cancel" variant="text" @click="dialog_detail = false"></v-btn>
-						<v-btn text="Edit" variant="text"
-							@click="dialog_detail = false; dialog_edit_file = true"></v-btn>
+						<v-btn v-if="permissions.editable" text="Edit" variant="text"
+							@click="dialog_detail = false; onEditFile(current_selected)"></v-btn>
 					</v-toolbar-items>
 				</v-toolbar>
 				<v-card-text>
@@ -259,10 +259,15 @@ const emit = defineEmits([
 	"folder:new", "folder:delete", "items:selected"
 ]);
 
-const { field_media_file } = defineProps({
+const { field_media_file, permissions } = defineProps({
 	field_media_file: {
 		type: Object,
 		default: {},
+	},
+	// Media Gallery permissions of the current role (set by file-browser)
+	permissions: {
+		type: Object,
+		default: () => ({ insertable: false, editable: false, deletable: false, delete_folder: false }),
 	},
 });
 
@@ -343,6 +348,10 @@ function onClickItem(item) {
 }
 
 function onEditFile(item) {
+	if (!permissions.editable) {
+		return;
+	}
+
 	edit_data.value = { ...item };
 	dialog_edit_file.value = true;
 }
@@ -357,24 +366,30 @@ function onSelectMenuItem($event, item) {
 			onEditFile(item);
 			break;
 		case "delete":
-			dialog_delete_file.value = true;
+			if (permissions.deletable) {
+				dialog_delete_file.value = true;
+			}
 			break;
 	}
 }
 
 function openDialogNewFolder() {
+	if (!permissions.insertable) {
+		return;
+	}
+
 	dialog_new_folder.value = true;
 	new_folder_name.value = "";
 }
 
 function openDialogUpload() {
-	if (current_folder_node.value) {
+	if (permissions.insertable && current_folder_node.value) {
 		dialog_upload.value = true;
 	}
 }
 
 function openDialogDeleteFolder() {
-	if (current_folder_node.value) {
+	if (permissions.delete_folder && current_folder_node.value) {
 		dialog_delete_folder.value = true;
 	}
 }

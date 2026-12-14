@@ -15,10 +15,14 @@
 							<v-icon class="drag-handle" small
 								style="cursor:move;position:absolute;left:4px;top:4px;">mdi-drag</v-icon>
 							<div class="img">
-								<img :src="file.path" v-bind:data-src="file.path" data-fancybox="file-gallery" />
+								<video v-if="isVideoFile(file)" :src="file.path" controls muted preload="metadata"></video>
+								<img v-else :src="file.path" v-bind:data-src="file.path" data-fancybox="file-gallery" />
 							</div>
 							<div class="name"> {{ file.name }} </div>
-							<div class="info">{{ file.extension }} - {{ file.width }}x{{ file.height }}</div>
+							<div class="info">
+								{{ file.extension }} -
+								{{ isVideoFile(file) ? formatSize(file.size) : file.width + 'x' + file.height }}
+							</div>
 							<div class="actions">
 								<v-menu>
 									<template v-slot:activator="{ props }">
@@ -144,6 +148,18 @@ const files = defineModel('files', { default: [] });
 const is_loading = ref(false);
 const field_media_file = field.field_media_file;
 const dialog_media_gallery = ref(false);
+
+function isVideoFile(file) {
+	return String(file?.mine_type || "").startsWith("video/")
+		|| ["mp4", "webm"].includes(String(file?.extension || "").toLowerCase());
+}
+
+function formatSize(bytes) {
+	if (!bytes) return "";
+	return bytes >= 1024 * 1024
+		? (bytes / 1024 / 1024).toFixed(1) + " MB"
+		: (bytes / 1024).toFixed(1) + " KB";
+}
 const dialog_edit_file = ref(false);
 const browsed_file = ref([]);
 const current_file = ref();
@@ -292,6 +308,11 @@ onMounted(() => {
 						width: 100%;
 						height: auto;
 						cursor: pointer;
+					}
+
+					video {
+						width: 100%;
+						max-height: 100%;
 					}
 				}
 
